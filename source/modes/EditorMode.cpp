@@ -124,7 +124,7 @@ EditorMode::EditorMode(ModeManager* modeManager):
     mPortalWaveRefreshing(false),
     mMouseX(0),
     mMouseY(0),
-    mSettings(SettingsWindow(mRootWindow)),
+    mSettings(mRootWindow, modeManager->getGui()),
     mModifiedMapBit(false)
 {
 
@@ -425,6 +425,13 @@ EditorMode::EditorMode(ModeManager* modeManager):
         mRootWindow->getChild(Gui::BUTTON_PORTAL)->subscribeEvent(
           CEGUI::PushButton::EventClicked,
           CEGUI::Event::Subscriber(RoomSelector(RoomType::portal, mPlayerSelection))
+        )
+    );
+
+    addEventConnection(
+        mRootWindow->getChild(Gui::BUTTON_PORTAL_WAVE)->subscribeEvent(
+          CEGUI::PushButton::EventClicked,
+          CEGUI::Event::Subscriber(RoomSelector(RoomType::portalWave, mPlayerSelection))
         )
     );
 
@@ -1146,16 +1153,11 @@ void EditorMode::askPortalWaveData(Tile* tile)
     if(tile == nullptr)
         return;
 
-    // A client does not get the rooms themselves, only what its tiles look like, so this is
-    // as much as the editor can tell on its own. The server has the last word.
-    if(tile->getTileVisual() != RoomPortalWave::mRoomVisual)
-    {
-        displayText(Ogre::ColourValue::White, "Point at a wave portal to edit its waves");
-        return;
-    }
-
-    // The waves are not part of what a room tells its clients either, only the server knows
-    // them. The window is opened when the answer comes back.
+    // A client is only told what its tiles look like, never which room covers them, so it
+    // cannot tell a wave portal from any other tile on its own. The server can, and it is
+    // the only side that knows the waves anyway: it is asked for every tile, and answers
+    // with the waves, or with an empty room name when there is no wave portal there. The
+    // window is opened when the answer comes back.
     ClientNotification *clientNotification = new ClientNotification(
         ClientNotificationType::editorAskPortalWaveData);
     mGameMap->tileToPacket(clientNotification->mPacket, tile);
@@ -1167,6 +1169,12 @@ void EditorMode::askPortalWaveData(Tile* tile)
 
 void EditorMode::showPortalWaveWindow(const std::string& roomName, const RoomPortalWaveConfig& config)
 {
+    if(roomName.empty())
+    {
+        displayText(Ogre::ColourValue::White, "Point at a wave portal to edit its waves");
+        return;
+    }
+
     mPortalWaveRoomName = roomName;
     mPortalWaveConfig = config;
     mPortalWaveSelectedWave = mPortalWaveConfig.mWaves.empty() ? -1 : 0;
@@ -2396,6 +2404,7 @@ void EditorMode::refreshGuiSkill()
     // We also display the editor only buttons
     guiSheet->getChild(Gui::BUTTON_TEMPLE)->show();
     guiSheet->getChild(Gui::BUTTON_PORTAL)->show();
+    guiSheet->getChild(Gui::BUTTON_PORTAL_WAVE)->show();
 }
 
 void EditorMode::connectTileSelect(const std::string& buttonName, TileVisual tileVisual)
