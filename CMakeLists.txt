@@ -478,6 +478,7 @@ set(OD_SOURCEFILES
     ${SRC}/spells/SpellEyeEvil.cpp
     ${SRC}/spells/SpellManager.cpp
     ${SRC}/spells/SpellSoftenRock.cpp
+    ${SRC}/spells/SpellPossessCreature.cpp
     ${SRC}/spells/SpellSummonWorker.cpp
     ${SRC}/spells/SpellType.cpp
 

@@ -37,6 +37,7 @@ enum class SpellType
     creatureWeak,
     eyeEvil,
     softenRock,
+    possessCreature,
     nbSpells     // Must be the last in this enum
 };
 

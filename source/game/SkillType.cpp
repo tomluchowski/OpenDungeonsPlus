@@ -99,6 +99,8 @@ std::string toString(SkillType type)
             return "spellEyeEvil";
         case SkillType::spellSoftenRock:
             return "spellSoftenRock";
+        case SkillType::spellPossessCreature:
+            return "spellPossessCreature";
         default:
             return "Unknown enum value:" + Helper::toString(static_cast<int>(type));
     }
@@ -166,6 +168,8 @@ std::string skillTypeToPlayerVisibleString(SkillType type)
             return "The 'Eye of evil' spell";
         case SkillType::spellSoftenRock:
             return "The 'Soften rock' spell";
+        case SkillType::spellPossessCreature:
+            return "The 'Possess creature' spell";
         default:
             return "Unknown enum value:" + Helper::toString(static_cast<int>(type));
     }

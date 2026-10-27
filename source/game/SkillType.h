@@ -61,6 +61,7 @@ enum class SkillType
     spellSummonWorker,
     spellEyeEvil,
     spellSoftenRock,
+    spellPossessCreature,
 
     // This should be the last
     countSkill
