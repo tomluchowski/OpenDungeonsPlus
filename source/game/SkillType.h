@@ -60,7 +60,7 @@ enum class SkillType
     spellCreatureWeak,
     spellSummonWorker,
     spellEyeEvil,
-    spellSoftenRock,
+    spellBreakWall,
     spellPossessCreature,
 
     // This should be the last
