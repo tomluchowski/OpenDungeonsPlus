@@ -67,6 +67,18 @@ public:
 
     virtual RoomType getType() const = 0;
 
+    //! \brief Hit points each tile of the room starts with, read from the room
+    //! configuration file as <RoomName>HP (e.g. DormitoryHP). Falls back to
+    //! DEFAULT_TILE_HP when the configuration file has no such entry.
+    //! A value of 0 (or less) means the room cannot be damaged at all.
+    virtual double getTileHP() const;
+
+    //! \brief True when <RoomName>HP is configured to 0 or less: the room
+    //! cannot be attacked, and only changes hands if getClaimMode() lets enemies
+    //! claim it.
+    bool isIndestructible() const
+    { return getTileHP() <= 0.0; }
+
     //! \brief What enemies can do to a room, read from RoomsClaimableByEnemies
     //! in the room configuration file.
     enum class ClaimMode
@@ -91,10 +103,10 @@ public:
     virtual bool isClaimable(Seat* seat) const override;
     virtual void claimForSeat(Seat* seat, Tile* tile, double danceRate) override;
 
-    //! \brief False in the claimableOnly mode, where a room changes hands by being
-    //! danced away and fighters have nothing to do with it. The dungeon temple
-    //! cannot be claimed, so it stays destructible in every mode: destroying it is
-    //! how a player gets defeated.
+    //! \brief False when <RoomName>HP makes the room indestructible, and in the
+    //! claimableOnly mode, where a room changes hands by being danced away and
+    //! fighters have nothing to do with it. The dungeon temple cannot be claimed,
+    //! so no claim mode protects it: destroying it is how a player gets defeated.
     bool isDestructible() const;
 
     virtual bool isAttackable(Tile* tile, Seat* seat) const override;

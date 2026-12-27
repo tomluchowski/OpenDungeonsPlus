@@ -51,6 +51,12 @@ GameEntityType Room::getObjectType() const
     return GameEntityType::room;
 }
 
+double Room::getTileHP() const
+{
+    const std::string& roomName = RoomManager::getRoomNameFromRoomType(getType());
+    return ConfigManager::getSingleton().getRoomConfigDoubleOrDefault(roomName + "HP", DEFAULT_TILE_HP);
+}
+
 const double CLAIMED_VALUE_PER_TILE = 1.0;
 
 Room::ClaimMode Room::getClaimMode()
@@ -100,6 +106,11 @@ void Room::claimForSeat(Seat* seat, Tile* tile, double danceRate)
 
 bool Room::isDestructible() const
 {
+    // <RoomName>HP = 0 in the room configuration rules out any damage,
+    // whatever the claim mode is.
+    if(isIndestructible())
+        return false;
+
     if(getClaimMode() != ClaimMode::claimableOnly)
         return true;
 
@@ -359,7 +370,10 @@ void Room::setupRoom(const std::string& name, Seat* seat, const std::vector<Tile
         mCoveredTiles.push_back(tile);
         TileData* tileData = createTileData(tile);
         mTileData[tile] = tileData;
-        tileData->mHP = DEFAULT_TILE_HP;
+        // Indestructible rooms still carry positive tile HP internally —
+        // zero HP means "tile destroyed" everywhere else; isAttackable()
+        // is what keeps them from being damaged.
+        tileData->mHP = isIndestructible() ? DEFAULT_TILE_HP : getTileHP();
 
         tile->setCoveringBuilding(this);
     }
@@ -815,7 +829,10 @@ bool Room::importTileDataFromStream(std::istream& is, Tile* tile, TileData* tile
     if(is.eof())
     {
         // Default initialization
-        tileData->mHP = DEFAULT_TILE_HP;
+        // Indestructible rooms still carry positive tile HP internally —
+        // zero HP means "tile destroyed" everywhere else; isAttackable()
+        // is what keeps them from being damaged.
+        tileData->mHP = isIndestructible() ? DEFAULT_TILE_HP : getTileHP();
         mCoveredTiles.push_back(tile);
         tile->setCoveringBuilding(this);
         return true;
@@ -961,7 +978,10 @@ void Room::repairRoom()
             tileData = createTileData(tile);
             mTileData[tile] = tileData;
         }
-        tileData->mHP = DEFAULT_TILE_HP;
+        // Indestructible rooms still carry positive tile HP internally —
+        // zero HP means "tile destroyed" everywhere else; isAttackable()
+        // is what keeps them from being damaged.
+        tileData->mHP = isIndestructible() ? DEFAULT_TILE_HP : getTileHP();
 
         tile->setCoveringBuilding(this);
     }
