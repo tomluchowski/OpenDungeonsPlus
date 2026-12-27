@@ -76,7 +76,13 @@ enum class ClientNotificationType
     editorAskRevealTraps,
     editorCreateWorker,
     editorCreateFighter,
-    editorAskCreateMapLight
+    editorAskCreateMapLight,
+    editorSetCreatureLevel,
+    editorAskPortalWaveData,
+    editorSetPortalWaveData,
+
+    // Append new messages to preserve existing network and replay identifiers.
+    changeNick
 };
 
 ODPacket& operator<<(ODPacket& os, const ClientNotificationType& nt);
