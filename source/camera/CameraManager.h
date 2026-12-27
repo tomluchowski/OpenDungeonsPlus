@@ -69,6 +69,9 @@ public:
     CameraManager(Ogre::SceneManager* sceneManager, GameMap* gameMap, Ogre::RenderWindow* renderWindow);
     virtual ~CameraManager();
 
+    inline void setPanSpeedFactor(Ogre::Real factor)
+    { mPanSpeedFactor = factor; }
+
     inline void circleAround(int x, int y, unsigned int radius)
     {
         mCenterX = x;
@@ -160,6 +163,9 @@ public:
     Ogre::Viewport* getViewport()
     { return mViewport; }
 
+    //! \brief Move the main camera viewport to another render window.
+    void setRenderWindow(Ogre::RenderWindow* renderWindow);
+
     void resetHCSNodes(int nodeValue)
     {
         mXHCS.resetNodes(nodeValue);
@@ -242,6 +248,9 @@ private:
     Ogre::Vector3   mTranslateVector;
     Ogre::Vector3   mTranslateVectorAccel;
 
+    //! \brief Maximum pan speed per axis, used to scale mouse-edge scrolling.
+    Ogre::Vector2   mTranslateMaxSpeedFactor;
+
     //! \brief The X-axis rotation vector, tilting the point of view (look down or up).
     Ogre::Vector3   mRotateLocalVector;
 
@@ -262,6 +271,10 @@ private:
 
     Ogre::Real mMoveSpeed;
     Ogre::Real mMoveSpeedAcceleration;
+
+    //! \brief User-tunable multiplier on the keyboard/autoscroll pan speed
+    //! (1.0 keeps the historic speed). Set from the settings window.
+    Ogre::Real mPanSpeedFactor;
 };
 
 #endif // CAMERAMANAGER_H_

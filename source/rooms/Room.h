@@ -74,14 +74,42 @@ public:
     virtual double getTileHP() const;
 
     //! \brief True when <RoomName>HP is configured to 0 or less: the room
-    //! cannot be attacked and can only change hands through claiming.
+    //! cannot be attacked, and only changes hands if getClaimMode() lets enemies
+    //! claim it.
     bool isIndestructible() const
     { return getTileHP() <= 0.0; }
 
-    virtual bool isAttackable(Tile* tile, Seat* seat) const override;
+    //! \brief What enemies can do to a room, read from RoomsClaimableByEnemies
+    //! in the room configuration file.
+    enum class ClaimMode
+    {
+        //! Rooms cannot be claimed, only destroyed (the historical behaviour).
+        destructibleOnly = 0,
+        //! Workers can dance room tiles away and fighters can still destroy them.
+        claimableAndDestructible = 1,
+        //! Only workers can take a room, tile by tile; fighters leave rooms alone.
+        claimableOnly = 2
+    };
 
-    //! \brief Shields indestructible rooms from stray damage that bypasses
-    //! target selection (rolling boulders, area effects).
+    //! \brief The RoomsClaimableByEnemies value of the room configuration file.
+    //! Anything unknown counts as destructibleOnly.
+    static ClaimMode getClaimMode();
+
+    //! \brief Rooms can be danced away tile by tile by enemy workers, the way
+    //! bridges and traps already can, when the RoomsClaimableByEnemies switch is
+    //! set in the room configuration file. The dungeon temple is never claimable:
+    //! losing it means defeat and that path expects destruction. Bridges and
+    //! portals override this pair with their own claiming rules.
+    virtual bool isClaimable(Seat* seat) const override;
+    virtual void claimForSeat(Seat* seat, Tile* tile, double danceRate) override;
+
+    //! \brief False when <RoomName>HP makes the room indestructible, and in the
+    //! claimableOnly mode, where a room changes hands by being danced away and
+    //! fighters have nothing to do with it. The dungeon temple cannot be claimed,
+    //! so no claim mode protects it: destroying it is how a player gets defeated.
+    bool isDestructible() const;
+
+    virtual bool isAttackable(Tile* tile, Seat* seat) const override;
     virtual double takeDamage(GameEntity* attacker, double absoluteDamage, double physicalDamage, double magicalDamage, double elementDamage,
         Tile* tileTakingDamage, bool ko) override;
 
@@ -166,6 +194,14 @@ public:
 
 protected:
     static void fireRoomSound(Tile& tile, const std::string& soundFamily);
+
+    //! \brief Hands the given tile of this room over to a room of the same type
+    //! owned by the claiming seat, merging it with an adjacent room of theirs
+    //! when there is one and splitting this room when the loss cuts it in two.
+    //! Room-level state gets shared out through splitRoom(), so e.g. a treasury
+    //! tile takes its share of the stored gold with it. Returns the room the
+    //! tile ended up in, or nullptr if no room could be created.
+    Room* handTileOverToSeat(Seat* seat, Tile* tile);
 
     /*! \brief Exports the headers needed to recreate the Room. It allows to extend Room as much as wanted.
      * The content of the Room will be exported by exportToPacket.
