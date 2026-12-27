@@ -25,6 +25,7 @@
 #include "entities/Tile.h"
 #include "entities/Weapon.h"
 #include "game/Player.h"
+#include "game/CreaturePanelData.h"
 #include "game/Skill.h"
 #include "game/SkillManager.h"
 #include "game/SkillType.h"
@@ -38,6 +39,7 @@
 #include "network/ServerNotification.h"
 #include "rooms/Room.h"
 #include "rooms/RoomManager.h"
+#include "rooms/RoomPortalWave.h"
 #include "rooms/RoomType.h"
 #include "spells/SpellManager.h"
 #include "spells/SpellType.h"
@@ -78,6 +80,35 @@ namespace
             boost::filesystem::absolute(directory).lexically_normal();
         normalized.remove_trailing_separator();
         return normalized;
+    }
+
+    //! \brief Gives a creature the level the editor asked for. Levelling raises the maximum
+    //! HP without healing, which is what we want in game but not here: a creature placed in
+    //! a level is expected to start it in full health.
+    void setEditorCreatureLevel(Creature& creature, uint32_t level)
+    {
+        if(level < 1)
+            level = 1;
+
+        creature.setLevel(level);
+        creature.setHP(creature.getMaxHp());
+    }
+
+    //! \brief Finds the wave portal the editor is talking about. The editor names it by one of
+    //! its tiles: a client has no rooms of its own, only the tiles it was told about.
+    RoomPortalWave* getWavePortalOnTile(Tile* tile)
+    {
+        if(tile == nullptr)
+            return nullptr;
+
+        Room* room = tile->getCoveringRoom();
+        if(room == nullptr)
+            return nullptr;
+
+        if(room->getType() != RoomType::portalWave)
+            return nullptr;
+
+        return static_cast<RoomPortalWave*>(room);
     }
 }
 
@@ -451,6 +482,27 @@ void ODServer::startNewTurn(double timeSinceLastTurn)
 
     gameMap->fireRefreshEntities();
     gameMap->processDeletionQueues();
+    if(mServerMode != ServerMode::ModeEditor)
+    {
+        for(ODSocketClient* socket : mSockClients)
+        {
+            if(!socket->supportsCreaturePanel())
+                continue;
+            Player* player = socket->getPlayer();
+            CreaturePanelData data;
+            for(Creature* creature : gameMap->getCreaturesBySeat(player->getSeat()))
+            {
+                const CreatureDefinition* definition = creature->getDefinition();
+                CreaturePanelCounts& counts = data[definition->getClassName()];
+                if(creature->getIsOnMap())
+                    addCreaturePanelCounts(counts, creature->getActivity(),
+                        creature->getMoodValue(), definition->isWorker());
+            }
+            ServerNotification* panel = new ServerNotification(ServerNotificationType::creaturePanel, player);
+            exportCreaturePanelData(panel->mPacket, data);
+            queueServerNotification(panel);
+        }
+    }
 }
 
 void ODServer::serverThread()
@@ -647,6 +699,26 @@ void ODServer::processServerNotifications()
         delete event;
         event = nullptr;
     }
+}
+
+namespace
+{
+//! \brief A defeated player cannot act any more. Refuses the action and tells
+//! them why - without this the game silently accepts orders (build, cast,
+//! summon) from a keeper whose dungeon is gone, which reads as "maybe I can
+//! still come back".
+bool refuseIfDefeated(Player* player)
+{
+    if(!player->getHasLost())
+        return false;
+
+    ServerNotification *serverNotification = new ServerNotification(
+        ServerNotificationType::chatServer, player);
+    std::string msg = "You have been defeated and can no longer give orders";
+    serverNotification->mPacket << msg << EventShortNoticeType::majorGameEvent;
+    ODServer::getSingleton().queueServerNotification(serverNotification);
+    return true;
+}
 }
 
 bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
@@ -857,7 +929,16 @@ bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
             clientSocket->setState("nick");
             // Tell the client to give us their nickname
             ODPacket packetSend;
-            packetSend << ServerNotificationType::pickNick << mServerMode;
+            // This server offers the optional extensions in this order: live nickname change, creature
+            // mood, creature activity, creature panel and creature progress. Each client answers with the
+            // ones it accepts.
+            const bool offerLiveNickname = true;
+            const bool offerCreatureMood = true;
+            const bool offerCreatureActivity = true;
+            const bool offerCreaturePanel = true;
+            const bool offerCreatureProgress = true;
+            packetSend << ServerNotificationType::pickNick << mServerMode << offerLiveNickname
+                << offerCreatureMood << offerCreatureActivity << offerCreaturePanel << offerCreatureProgress;
             clientSocket->send(packetSend);
             break;
         }
@@ -870,6 +951,30 @@ bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
             // Pick nick
             std::string clientNick;
             OD_ASSERT_TRUE(packetReceived >> clientNick);
+            bool liveNickname = false;
+            if(!packetReceived.endOfPacket())
+                OD_ASSERT_TRUE(packetReceived >> liveNickname);
+            clientSocket->setSupportsLiveNickname(liveNickname);
+
+            bool creatureMood = false;
+            if(!packetReceived.endOfPacket())
+                OD_ASSERT_TRUE(packetReceived >> creatureMood);
+            clientSocket->setSupportsCreatureMood(creatureMood);
+
+            bool creatureActivity = false;
+            if(!packetReceived.endOfPacket())
+                OD_ASSERT_TRUE(packetReceived >> creatureActivity);
+            clientSocket->setSupportsCreatureActivity(creatureActivity);
+
+            bool creaturePanel = false;
+            if(!packetReceived.endOfPacket())
+                OD_ASSERT_TRUE(packetReceived >> creaturePanel);
+            clientSocket->setSupportsCreaturePanel(creaturePanel);
+
+            bool creatureProgress = false;
+            if(!packetReceived.endOfPacket())
+                OD_ASSERT_TRUE(packetReceived >> creatureProgress);
+            clientSocket->setSupportsCreatureProgress(creatureProgress);
 
             // NOTE : playerId 0 is reserved for inactive players and 1 is reserved for AI
             int32_t playerId = mUniqueNumberPlayer + Seat::PLAYER_ID_HUMAN_MIN;
@@ -921,8 +1026,33 @@ bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
 
             packetSend.clear();
             packetSend << ServerNotificationType::startGameMode << seatId << mServerMode;
+            packetSend << clientSocket->supportsCreatureMood();
+            packetSend << clientSocket->supportsCreatureActivity();
+            packetSend << clientSocket->supportsCreaturePanel();
+            packetSend << clientSocket->supportsCreatureProgress();
             clientSocket->send(packetSend);
             mSeatsConfigured = true;
+            break;
+        }
+
+        case ClientNotificationType::changeNick:
+        {
+            if(mServerState != ServerState::StateGame || !clientSocket->supportsLiveNickname()
+                || clientSocket->getPlayer() == nullptr)
+                break;
+
+            std::string nickname;
+            OD_ASSERT_TRUE(packetReceived >> nickname);
+            Player* player = clientSocket->getPlayer();
+            player->setNick(nickname);
+            const int32_t playerId = player->getId();
+            ODPacket packetSend;
+            packetSend << ServerNotificationType::playerNickChanged << playerId << nickname;
+            for(ODSocketClient* client : mSockClients)
+            {
+                if(client->supportsLiveNickname())
+                    client->send(packetSend);
+            }
             break;
         }
 
@@ -1195,6 +1325,10 @@ bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
                 ODPacket packetSend;
                 int seatId = client->getPlayer()->getSeat()->getId();
                 packetSend << ServerNotificationType::startGameMode << seatId << mServerMode;
+                packetSend << client->supportsCreatureMood();
+                packetSend << client->supportsCreatureActivity();
+                packetSend << client->supportsCreaturePanel();
+                packetSend << client->supportsCreatureProgress();
                 client->send(packetSend);
             }
 
@@ -1348,6 +1482,8 @@ bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
 
             OD_ASSERT_TRUE(packetReceived >> type);
             Player* player = clientSocket->getPlayer();
+            if(refuseIfDefeated(player))
+                break;
 
             // We check if the room is available. It is not normal to receive a message
             // asking to build an unbuildable room since the client should only display
@@ -1394,6 +1530,8 @@ bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
 
             OD_ASSERT_TRUE(packetReceived >> type);
             Player* player = clientSocket->getPlayer();
+            if(refuseIfDefeated(player))
+                break;
 
             // We check if the trap is available. It is not normal to receive a message
             // asking to build an unbuildable trap since the client should only display
@@ -1415,8 +1553,6 @@ bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
             // If the player is human and do not own a workshop, we warn him
             if(!player->getIsHuman())
                 break;
-            if(player->getHasLost())
-                break;
 
             std::vector<Room*> rooms = gameMap->getRoomsByTypeAndSeat(RoomType::workshop, player->getSeat());
             if(!rooms.empty())
@@ -1437,6 +1573,8 @@ bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
 
             OD_ASSERT_TRUE(packetReceived >> spellType);
             Player* player = clientSocket->getPlayer();
+            if(refuseIfDefeated(player))
+                break;
 
             // We check if the spell is available. It is not normal to receive a message
             // asking to cast an uncastable spell since the client should only display
@@ -2311,7 +2449,8 @@ bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
             }
             Player* player = clientSocket->getPlayer();
             int seatId;
-            OD_ASSERT_TRUE(packetReceived >> seatId);
+            uint32_t level;
+            OD_ASSERT_TRUE(packetReceived >> seatId >> level);
             Seat* seatCreature = gameMap->getSeatById(seatId);
             if(seatCreature == nullptr)
             {
@@ -2328,6 +2467,7 @@ bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
             Creature* newCreature = new Creature(gameMap, classToSpawn, seatCreature);
             newCreature->addToGameMap();
             newCreature->setPosition(Ogre::Vector3(0.0, 0.0, 0.0));
+            setEditorCreatureLevel(*newCreature, level);
             // In editor mode, every player has vision
             for(Seat* seat : gameMap->getSeats())
             {
@@ -2353,7 +2493,8 @@ bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
             Player* player = clientSocket->getPlayer();
             int seatId;
             std::string className;
-            OD_ASSERT_TRUE(packetReceived >> seatId >> className);
+            uint32_t level;
+            OD_ASSERT_TRUE(packetReceived >> seatId >> className >> level);
             Seat* seatCreature = gameMap->getSeatById(seatId);
             if(seatCreature == nullptr)
             {
@@ -2369,6 +2510,7 @@ bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
             Creature* newCreature = new Creature(gameMap, classToSpawn, seatCreature);
             newCreature->addToGameMap();
             newCreature->setPosition(Ogre::Vector3(0.0, 0.0, 0.0));
+            setEditorCreatureLevel(*newCreature, level);
             // In editor mode, every player has vision
             for(Seat* seat : gameMap->getSeats())
             {
@@ -2381,6 +2523,85 @@ bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
             }
 
             player->pickUpEntity(newCreature);
+            break;
+        }
+
+        case ClientNotificationType::editorSetCreatureLevel:
+        {
+            if(mServerMode != ServerMode::ModeEditor)
+            {
+                OD_LOG_ERR("Received editor command while wrong mode=" + Helper::toString(static_cast<int>(mServerMode)));
+                break;
+            }
+            Player* player = clientSocket->getPlayer();
+            uint32_t level;
+            OD_ASSERT_TRUE(packetReceived >> level);
+
+            // This is how the level of a creature already placed on the map is changed:
+            // it is picked up, given a level and dropped again. An empty hand, or one
+            // holding something that is not a creature, is not a mistake, it just means
+            // the editor is only setting the level of the creatures to come.
+            for(GameEntity* entity : player->getObjectsInHand())
+            {
+                if(entity->getObjectType() != GameEntityType::creature)
+                    continue;
+
+                setEditorCreatureLevel(*static_cast<Creature*>(entity), level);
+            }
+            break;
+        }
+
+        case ClientNotificationType::editorAskPortalWaveData:
+        {
+            if(mServerMode != ServerMode::ModeEditor)
+            {
+                OD_LOG_ERR("Received editor command while wrong mode=" + Helper::toString(static_cast<int>(mServerMode)));
+                break;
+            }
+            Player* player = clientSocket->getPlayer();
+            Tile* tile = gameMap->tileFromPacket(packetReceived);
+
+            // The waves are never sent to the clients with the rest of the room, so the
+            // editor has to ask for them before it can show them. The editor cannot tell
+            // whether the tile holds a wave portal either, so it may ask about any tile:
+            // an empty room name is the answer when there is nothing to edit there.
+            std::string roomName;
+            RoomPortalWaveConfig config;
+            RoomPortalWave* roomPortalWave = getWavePortalOnTile(tile);
+            if(roomPortalWave != nullptr)
+            {
+                roomName = roomPortalWave->getName();
+                roomPortalWave->exportWaveConfig(config);
+            }
+
+            ServerNotification notif(ServerNotificationType::editorPortalWaveData, player);
+            notif.mPacket << roomName << config;
+            sendAsyncMsg(notif);
+            break;
+        }
+
+        case ClientNotificationType::editorSetPortalWaveData:
+        {
+            if(mServerMode != ServerMode::ModeEditor)
+            {
+                OD_LOG_ERR("Received editor command while wrong mode=" + Helper::toString(static_cast<int>(mServerMode)));
+                break;
+            }
+            Tile* tile = gameMap->tileFromPacket(packetReceived);
+            RoomPortalWaveConfig config;
+            OD_ASSERT_TRUE(packetReceived >> config);
+
+            RoomPortalWave* roomPortalWave = getWavePortalOnTile(tile);
+            if(roomPortalWave == nullptr)
+            {
+                OD_LOG_ERR("Editor sent waves for tile=" + Tile::displayAsString(tile)
+                    + " which holds no wave portal");
+                break;
+            }
+
+            // The map is saved from the server side, so this is what ends up in the level
+            // file when the editor saves it.
+            roomPortalWave->importWaveConfig(config);
             break;
         }
 
@@ -2558,6 +2779,24 @@ void ODServer::notifyExit()
     ServerNotification* exitServerNotification = new ServerNotification(
         ServerNotificationType::exit, nullptr);
     queueServerNotification(exitServerNotification);
+}
+
+bool ODServer::supportsCreatureMood(Player* player)
+{
+    ODSocketClient* client = getClientFromPlayer(player);
+    return client != nullptr && client->supportsCreatureMood();
+}
+
+bool ODServer::supportsCreatureActivity(Player* player)
+{
+    ODSocketClient* client = getClientFromPlayer(player);
+    return client != nullptr && client->supportsCreatureActivity();
+}
+
+bool ODServer::supportsCreatureProgress(Player* player)
+{
+    ODSocketClient* client = getClientFromPlayer(player);
+    return client != nullptr && client->supportsCreatureProgress();
 }
 
 ODSocketClient* ODServer::getClientFromPlayer(Player* player)
