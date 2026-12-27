@@ -62,11 +62,6 @@ public:
     virtual void claimForSeat(Seat* seat, Tile* tile, double danceRate) override;
     virtual double getCreatureSpeed(const Creature* creature, Tile* tile) const override;
 
-    virtual void absorbRoom(Room *r) override;
-
-    //! \brief The value an enemy worker has to dance away to take the bridge is held for the
-    //! bridge as a whole, so a bridge cut in two has to share it out.
-    virtual void splitRoom(Room& newRoom, const std::vector<Tile*>& tiles) override;
     virtual bool removeCoveredTile(Tile* t) override;
 
 protected:
@@ -77,6 +72,10 @@ protected:
     virtual void updateFloodFillTileRemoved(Seat* seat, Tile* tile) = 0;
 
 private:
+    //! \brief The stream format keeps one claim value for the whole bridge, so old
+    //! saves and level files load unchanged. It is read into this field and shared
+    //! out over the tiles in restoreInitialEntityState(); the live value is per
+    //! tile, in BridgeTileData.
     double mClaimedValue;
 };
 
