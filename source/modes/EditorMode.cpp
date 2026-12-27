@@ -748,6 +748,12 @@ bool EditorMode::mousePressed(const OIS::MouseEvent &arg, OIS::MouseButtonID id)
     if(tileClicked == nullptr)
         return true;
 
+    // The camera may have moved since the mouse last did, which leaves the position saved by
+    // mouseMoved() on the tile that used to be under the pointer. What is done with this click
+    // (dropping a creature, digging, building...) has to happen where the pointer is now.
+    inputManager.mXPos = tileClicked->getX();
+    inputManager.mYPos = tileClicked->getY();
+
     if (id == OIS::MB_Middle)
     {
         mTileMarker.isVisible = false;
