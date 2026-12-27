@@ -17,6 +17,8 @@
 
 #include "entities/Creature.h"
 
+#include "ODApplication.h"
+
 #include "creatureaction/CreatureAction.h"
 #include "creatureaction/CreatureActionClaimGroundTile.h"
 #include "creatureaction/CreatureActionClaimWallTile.h"
@@ -74,6 +76,7 @@
 #include "network/ServerNotification.h"
 #include "render/CreatureOverlayStatus.h"
 #include "render/RenderManager.h"
+#include "rooms/Room.h"
 #include "rooms/RoomCrypt.h"
 #include "rooms/RoomDormitory.h"
 #include "rooms/RoomPrison.h"
@@ -362,6 +365,10 @@ void Creature::addToGameMap(GameMap* gameMap)
 
 void Creature::removeFromGameMap(GameMap* gameMap)
 {
+    // The player would otherwise keep pointing at a creature about to be deleted
+    if(getIsOnServerMap())
+        stopPossession("it left the dungeon");
+
     fireEntityRemoveFromGameMap();
     removeEntityFromPositionTile();
     getGameMap()->removeCreature(this);
@@ -837,6 +844,15 @@ void Creature::dropCarriedEquipment()
 
 void Creature::doUpkeep()
 {
+    // A creature that is picked up, knocked out, imprisoned, killed or turned against its keeper
+    // cannot stay possessed
+    if(mPossessor != nullptr)
+    {
+        std::string reason = getPossessionEndReason();
+        if(!reason.empty())
+            stopPossession(reason);
+    }
+
     // If the creature is in jail, we check if it is still standing on it (if not picked up). If
     // not, it is free
     if((mSeatPrison != nullptr) &&
@@ -941,22 +957,32 @@ void Creature::doUpkeep()
             {
                 
                 RoomArena* myRoomArena = static_cast<RoomArena*>(myRoom);
-                Ogre::Vector3 dest = myRoomArena->getGateTile()->getPosition();
-                setPosition(dest);
-
-                for(Seat* seat : mSeatsWithVisionNotified)
+                // An arena that has lost tiles (for example to an enemy claiming them)
+                // may have no gate left. Then the creature stays where it is
+                Tile* gateTile = myRoomArena->getGateTile();
+                if(gateTile == nullptr)
                 {
-                    if(seat->getPlayer() == nullptr)
-                        continue;
-                    if(!seat->getPlayer()->getIsHuman())
-                        continue;
-
-                    ServerNotification* serverNotification = new ServerNotification(
-                        ServerNotificationType::entityTeleported, seat->getPlayer());
-                    serverNotification->mPacket << getName() << dest;
-                    ODServer::getSingleton().queueServerNotification(serverNotification);
+                    OD_LOG_WRN("name=" + getName() + ", arena=" + myRoomArena->getName() + " has no gate tile");
                 }
-            }  
+                else
+                {
+                    Ogre::Vector3 dest = gateTile->getPosition();
+                    setPosition(dest);
+
+                    for(Seat* seat : mSeatsWithVisionNotified)
+                    {
+                        if(seat->getPlayer() == nullptr)
+                            continue;
+                        if(!seat->getPlayer()->getIsHuman())
+                            continue;
+
+                        ServerNotification* serverNotification = new ServerNotification(
+                            ServerNotificationType::entityTeleported, seat->getPlayer());
+                        serverNotification->mPacket << getName() << dest;
+                        ODServer::getSingleton().queueServerNotification(serverNotification);
+                    }
+                }
+            }
             
         }
 
@@ -1017,6 +1043,14 @@ void Creature::doUpkeep()
         OD_LOG_ERR("creature=" + getName() + " not on map position=" + Helper::toString(getPosition()));
         return;
     }
+
+    // The ground the creature is standing on, or the ground it is walking towards, may have
+    // stopped being walkable since it last decided anything. Selling or destroying a bridge
+    // is what does that: the tiles it covered go back to being lava or water, and nothing
+    // told the creatures using them. Both checks have to happen before the creature acts, so
+    // that it acts on where it can actually go.
+    checkStandsOnWalkableTile();
+    checkWalkPathIsStillValid();
 
     // Check to see if we have earned enough experience to level up.
     checkLevelUp();
@@ -1110,6 +1144,13 @@ void Creature::doUpkeep()
 
         if(skillData.mWarmup > 0)
             isWarmUp = true;
+    }
+
+    // A possessed creature does nothing on its own: it walks and acts when its keeper asks it to
+    if(mPossessor != nullptr)
+    {
+        doPossessedUpkeep();
+        return;
     }
 
     // If a warmup is active, we do nothing
@@ -1613,6 +1654,10 @@ void Creature::engageAlliedNaturalEnemy(Creature& attackerCreature)
 
     // If we are already fighting, do nothing
     if(isActionInList(CreatureActionType::fight))
+        return;
+
+    // A possessed creature fights whom its keeper chooses
+    if(mPossessor != nullptr)
         return;
 
     // When fighting a natural enemy, we always fight to death
@@ -2320,7 +2365,8 @@ double Creature::takeDamage(GameEntity* attacker, double absoluteDamage, double 
         }
     }
 
-    if(shouldFlee)
+    // A possessed worker goes where its keeper walks it, not away from the fight
+    if(shouldFlee && (mPossessor == nullptr))
     {
         flee();
         return damageDone;
@@ -2447,6 +2493,8 @@ void Creature::pickup()
 
     if(!getIsOnServerMap())
         return;
+
+    stopPossession("it was picked up");
 
     if(getHasVisualDebuggingEntities())
         computeVisualDebugEntities();
@@ -2704,6 +2752,86 @@ bool Creature::setDestination(Tile* tile)
     setWalkPath(EntityAnimation::walk_anim, EntityAnimation::idle_anim, true, true, path,true);
     pushAction(Utils::make_unique<CreatureActionWalkToTile>(*this));
     return true;
+}
+
+void Creature::checkWalkPathIsStillValid()
+{
+    if(mWalkQueue.empty())
+        return;
+
+    bool isPathBlocked = false;
+    for(const Ogre::Vector2& step : mWalkQueue)
+    {
+        Tile* tile = getGameMap()->getTile(Helper::round(step.x), Helper::round(step.y));
+        if(canGoThroughTile(tile))
+            continue;
+
+        // A building that will not let the creature through, a closed door or a prison, is
+        // another matter: those are meant to stop it where it is, and it was already
+        // walking towards one knowing what it would find. Only the ground going away from
+        // under the path is unexpected.
+        if((tile != nullptr) && (tile->getCoveringBuilding() != nullptr))
+            continue;
+
+        isPathBlocked = true;
+        break;
+    }
+
+    if(!isPathBlocked)
+        return;
+
+    const Ogre::Vector2& lastStep = mWalkQueue.back();
+    Tile* destination = getGameMap()->getTile(Helper::round(lastStep.x), Helper::round(lastStep.y));
+
+    OD_LOG_INF("creature=" + getName() + " cannot walk its path anymore, destination="
+        + Tile::displayAsString(destination));
+
+    // Stop where we are rather than walk into what is now lava or water. If there is no
+    // other way to the destination, the action that started the walk gets to decide what
+    // to do instead, exactly as it would have done had the creature arrived.
+    clearDestinations(EntityAnimation::idle_anim, true, true);
+
+    if(!canGoThroughTile(destination))
+        return;
+
+    std::list<Tile*> result = getGameMap()->path(this, destination);
+    if(result.size() <= 1)
+        return;
+
+    std::vector<Ogre::Vector2> path;
+    tileToVector2(result, path, true, 0.0);
+    setWalkPath(EntityAnimation::walk_anim, EntityAnimation::idle_anim, true, true, path, true);
+}
+
+void Creature::checkStandsOnWalkableTile()
+{
+    Tile* myTile = getPositionTile();
+    if(canGoThroughTile(myTile))
+        return;
+
+    // Prisons, fenced rooms and locked doors give a null speed on purpose, to hold the
+    // creature where it is. What we are after here is the ground going away from under
+    // it, which leaves the tile covered by nothing at all.
+    if(myTile->getCoveringBuilding() != nullptr)
+        return;
+
+    // And a bridge is the only thing that can be taken away from under a creature, so
+    // water and lava are the only ground it can be left standing on. Anything else that
+    // gives a null speed is left alone rather than guessed at.
+    if((myTile->getTileVisual() != TileVisual::waterGround) &&
+       (myTile->getTileVisual() != TileVisual::lavaGround))
+    {
+        return;
+    }
+
+    // The creature cannot go through this tile, or canGoThroughTile above would have
+    // accepted it, so it cannot live in what it is now standing in. It does not get
+    // fished out or teleported ashore: it drowns, or burns.
+    OD_LOG_INF("creature=" + getName() + " lost the ground under its feet on tile="
+        + Tile::displayAsString(myTile) + " and dies");
+
+    clearDestinations(EntityAnimation::idle_anim, true, true);
+    takeDamage(nullptr, getHP(), 0.0, 0.0, 0.0, myTile, false);
 }
 
 bool Creature::wanderRandomly(const std::string& animationState)
@@ -3663,4 +3791,376 @@ void Creature::normalizeAmbient()
 
     RenderManager::getSingleton().rrNormalizeAmbient(this);
 
+}
+
+bool Creature::canBePossessed() const
+{
+    if(!getIsOnMap())
+        return false;
+
+    if(!isAlive())
+        return false;
+
+    if(isKo())
+        return false;
+
+    if(mSeatPrison != nullptr)
+        return false;
+
+    if(mPossessor != nullptr)
+        return false;
+
+    return true;
+}
+
+void Creature::startPossession(Player& player)
+{
+    OD_LOG_INF("creature=" + getName() + " possessed by seatId=" + Helper::toString(player.getSeat()->getId()));
+    mPossessor = &player;
+    mPossessionLastActionTurn = -1;
+    player.setPossessedCreature(this);
+
+    // Whatever the creature was doing, it stops: from now on it only does what its keeper asks.
+    // Clearing the actions also puts down what it was carrying.
+    clearActionQueue();
+    clearDestinations(EntityAnimation::idle_anim, true, true);
+    parkingBit = false;
+    parkedBit = false;
+    if(mDiggingEffect != nullptr)
+    {
+        removeCreatureEffect(mDiggingEffect);
+        mDiggingEffect = nullptr;
+    }
+
+    if(!player.getIsHuman())
+        return;
+
+    ServerNotification* serverNotification = new ServerNotification(
+        ServerNotificationType::possessionStarted, &player);
+    serverNotification->mPacket << getName();
+    ODServer::getSingleton().queueServerNotification(serverNotification);
+}
+
+void Creature::stopPossession(const std::string& reason)
+{
+    if(mPossessor == nullptr)
+        return;
+
+    Player* player = mPossessor;
+    mPossessor = nullptr;
+    player->setPossessedCreature(nullptr);
+    OD_LOG_INF("creature=" + getName() + " no longer possessed: " + reason);
+
+    // The creature goes back to deciding what to do by itself, from scratch
+    clearActionQueue();
+    if(getIsOnMap() && isAlive())
+        clearDestinations(EntityAnimation::idle_anim, true, true);
+
+    if(!player->getIsHuman())
+        return;
+
+    ServerNotification* serverNotification = new ServerNotification(
+        ServerNotificationType::possessionEnded, player);
+    serverNotification->mPacket << getName() << reason;
+    ODServer::getSingleton().queueServerNotification(serverNotification);
+}
+
+std::string Creature::getPossessionEndReason() const
+{
+    if(!getIsOnMap())
+        return "it was picked up";
+
+    if(!isAlive())
+        return "it died";
+
+    if(isKo())
+        return "it was knocked out";
+
+    if(mSeatPrison != nullptr)
+        return "it was imprisoned";
+
+    if(getSeat() != mPossessor->getSeat())
+        return "it left your side";
+
+    return std::string();
+}
+
+void Creature::doPossessedUpkeep()
+{
+    // The creature may have turned rogue earlier in this upkeep
+    std::string reason = getPossessionEndReason();
+    if(!reason.empty())
+    {
+        stopPossession(reason);
+        return;
+    }
+
+    int32_t manaPerTurn = ConfigManager::getSingleton().getSpellConfigInt32("PossessCreatureManaPerTurn");
+    if(!getSeat()->takeMana(manaPerTurn))
+    {
+        stopPossession("you ran out of mana");
+        return;
+    }
+
+    Tile* myTile = getPositionTile();
+    if(myTile == nullptr)
+    {
+        OD_LOG_ERR("creature=" + getName() + ", position=" + Helper::toString(getPosition()));
+        return;
+    }
+
+    // Walking over gold picks it up, as much as the creature can carry
+    int32_t maxGoldCarryable = getDefinition()->getMaxGoldCarryable();
+    for(GameEntity* entity : myTile->getEntitiesInTile())
+    {
+        if(mGoldCarried >= maxGoldCarryable)
+            break;
+
+        if(entity->getObjectType() != GameEntityType::treasuryObject)
+            continue;
+
+        TreasuryObject* treasuryObject = static_cast<TreasuryObject*>(entity);
+        mGoldCarried += treasuryObject->stealGold(*this, maxGoldCarryable - mGoldCarried);
+    }
+
+    // and walking into one of the keeper's rooms that stores gold leaves it there
+    Room* room = myTile->getCoveringRoom();
+    if((mGoldCarried > 0) && (room != nullptr) && (room->getSeat() == getSeat()))
+        mGoldCarried -= room->depositGold(mGoldCarried, myTile);
+}
+
+bool Creature::possessedMoveTo(const Ogre::Vector2& dest)
+{
+    if((mPossessor == nullptr) || !getIsOnMap() || !isAlive())
+        return false;
+
+    // The client runs ahead of the server by the network delay and up to a turn of walking, as
+    // the server only moves creatures at each turn. The step is checked from where the client
+    // was last time, not from where the server has got to: going round a corner or along a
+    // wall, the straight line from a point that far behind would go through the wall, and
+    // the creature would be sent back to it, a moment into the past.
+    Ogre::Vector2 start = getPossessedWalkEnd();
+    Ogre::Vector2 path = dest - start;
+    Ogre::Real length = path.length();
+
+    // Anything farther than a couple of seconds of walking is not a walk
+    Ogre::Real maxLength = static_cast<Ogre::Real>(getMoveSpeed() * ODApplication::turnsPerSecond * 2.0 + 1.0);
+    if(length > maxLength)
+        return false;
+
+    // Creatures go straight from a point of their walk path to the next, so every tile on the way
+    // has to be one this creature can walk on
+    int32_t nbSteps = static_cast<int32_t>(length / 0.1f) + 1;
+    for(int32_t step = 1; step <= nbSteps; ++step)
+    {
+        Ogre::Vector2 point = start + path * (static_cast<Ogre::Real>(step) / static_cast<Ogre::Real>(nbSteps));
+        Tile* tile = getGameMap()->getTile(Helper::round(point.x), Helper::round(point.y));
+        if(tile == nullptr)
+            return false;
+
+        if(tile->isFullTile())
+            return false;
+
+        if(!canGoThroughTile(tile))
+            return false;
+    }
+
+    // The creature walks the way the client did, point after point
+    std::vector<Ogre::Vector2> walkPath(mWalkQueue.begin(), mWalkQueue.end());
+    walkPath.push_back(dest);
+    setWalkPath(EntityAnimation::walk_anim, EntityAnimation::idle_anim, true, true, walkPath, false);
+    return true;
+}
+
+Ogre::Vector2 Creature::getPossessedWalkEnd() const
+{
+    if(!mWalkQueue.empty())
+        return mWalkQueue.back();
+
+    const Ogre::Vector3& position = getPosition();
+    return Ogre::Vector2(position.x, position.y);
+}
+
+void Creature::possessedAct(Ogre::Real yaw, bool reinforce)
+{
+    if((mPossessor == nullptr) || !getIsOnMap() || !isAlive())
+        return;
+
+    int64_t turn = getGameMap()->getTurnNumber();
+    if(turn == mPossessionLastActionTurn)
+        return;
+
+    // Reinforcing is a worker's business: anything else acts as with the main button
+    if(!getDefinition()->isWorker())
+        reinforce = false;
+
+    Ogre::Vector2 facing(-std::sin(yaw), std::cos(yaw));
+    if(!reinforce && !isWarmup() && possessedAttack(facing))
+    {
+        mPossessionLastActionTurn = turn;
+        return;
+    }
+
+    if(possessedWork(facing, reinforce))
+        mPossessionLastActionTurn = turn;
+}
+
+bool Creature::possessedAttack(const Ogre::Vector2& facing)
+{
+    Tile* myTile = getPositionTile();
+    if(myTile == nullptr)
+        return false;
+
+    const Ogre::Vector3& position = getPosition();
+    GameEntity* bestEntity = nullptr;
+    Tile* bestTile = nullptr;
+    CreatureSkillData* bestSkillData = nullptr;
+    int bestDist = -1;
+    // The enemies seen at the beginning of the turn may have been removed since, so they are
+    // looked up again
+    std::vector<GameEntity*> enemies = getVisibleEnemyObjects();
+    for(GameEntity* entity : enemies)
+    {
+        // The skill ready to use that reaches the farthest
+        double rangeMax = 0.0;
+        CreatureSkillData* skillData = nullptr;
+        for(CreatureSkillData& skillDataTmp : mSkillData)
+        {
+            if(skillDataTmp.mCooldown > 0)
+                continue;
+
+            if(!skillDataTmp.mSkill->canBeUsedBy(this))
+                continue;
+
+            double range = skillDataTmp.mSkill->getRangeMax(this, entity);
+            if(range <= rangeMax)
+                continue;
+
+            rangeMax = range;
+            skillData = &skillDataTmp;
+        }
+
+        if(skillData == nullptr)
+            continue;
+
+        for(Tile* tile : entity->getCoveredTiles())
+        {
+            int dist = Pathfinding::squaredDistanceTile(*tile, *myTile);
+            if(dist > rangeMax * rangeMax)
+                continue;
+
+            if(dist > 0)
+            {
+                // The target has to be in front of the creature: roughly under the crosshair, or
+                // anywhere in front when it is right next to it
+                Ogre::Vector2 toTarget(static_cast<Ogre::Real>(tile->getX()) - position.x,
+                    static_cast<Ogre::Real>(tile->getY()) - position.y);
+                toTarget.normalise();
+                Ogre::Real minCos = (dist <= 2) ? 0.0f : 0.7f;
+                if(toTarget.dotProduct(facing) < minCos)
+                    continue;
+            }
+
+            if((bestDist != -1) && (dist >= bestDist))
+                continue;
+
+            bestDist = dist;
+            bestEntity = entity;
+            bestTile = tile;
+            bestSkillData = skillData;
+        }
+    }
+
+    if(bestEntity == nullptr)
+        return false;
+
+    useAttack(*bestSkillData, *bestEntity, *bestTile, getSeat()->getKoCreatures(), true);
+    return true;
+}
+
+bool Creature::possessedWork(const Ogre::Vector2& facing, bool reinforce)
+{
+    if((mDigRate <= 0.0) && (mClaimRate <= 0.0))
+        return false;
+
+    Tile* myTile = getPositionTile();
+    if(myTile == nullptr)
+        return false;
+
+    // The wall in front is the neighbour the creature faces the most
+    Tile* tileFront = nullptr;
+    Ogre::Real bestCos = 0.7f;
+    for(Tile* tile : myTile->getAllNeighbors())
+    {
+        Ogre::Vector2 direction(static_cast<Ogre::Real>(tile->getX() - myTile->getX()),
+            static_cast<Ogre::Real>(tile->getY() - myTile->getY()));
+        direction.normalise();
+        Ogre::Real cosAngle = direction.dotProduct(facing);
+        if(cosAngle < bestCos)
+            continue;
+
+        bestCos = cosAngle;
+        tileFront = tile;
+    }
+
+    if((tileFront != nullptr) && tileFront->isFullTile())
+    {
+        const Ogre::Vector3& position = getPosition();
+        Ogre::Vector3 walkDirection(static_cast<Ogre::Real>(tileFront->getX()) - position.x,
+            static_cast<Ogre::Real>(tileFront->getY()) - position.y, 0);
+        walkDirection.normalise();
+
+        // A possessed worker digs what it faces, without the tile having to be marked first,
+        // unless its keeper wants the wall reinforced instead
+        if(!reinforce && (mDigRate > 0.0) && tileFront->isDiggable(getSeat()))
+        {
+            setAnimationState(EntityAnimation::dig_anim, false, walkDirection, true);
+            TileType tileType = tileFront->getType();
+            double amountDug = tileFront->digOut(mDigRate);
+            if(amountDug <= 0.0)
+                return false;
+
+            receiveExp(1.5 * mDigRate / 20.0);
+            // Like any worker, it keeps the gold it digs until it walks into a treasury. Unlike
+            // one, it keeps all of it rather than dropping what it cannot carry: its keeper
+            // decides where it goes.
+            double digCoef = 0.0;
+            if(tileType == TileType::gold)
+                digCoef = ConfigManager::getSingleton().getDigCoefGold();
+            else if(tileType == TileType::gem)
+                digCoef = ConfigManager::getSingleton().getDigCoefGem();
+
+            int32_t gold = static_cast<int32_t>(digCoef * amountDug);
+            if(gold > 0)
+            {
+                addGoldCarried(gold);
+                getSeat()->addGoldMined(gold);
+                receiveExp(mDigRate / 20.0);
+            }
+
+            if(tileFront->getFullness() <= 0.0)
+                receiveExp(2.5);
+
+            fireCreatureSound(CreatureSound::Dig);
+            return true;
+        }
+
+        if((mClaimRate > 0.0) && myTile->isClaimedForSeat(getSeat()) && tileFront->isWallClaimable(getSeat()))
+        {
+            setAnimationState(EntityAnimation::claim_anim, false, walkDirection, true);
+            tileFront->claimForSeat(getSeat(), mClaimRate);
+            receiveExp(1.5 * mClaimRate / 20.0);
+            return true;
+        }
+    }
+
+    if((mClaimRate > 0.0) && myTile->isGroundClaimable(getSeat()))
+    {
+        setAnimationState(EntityAnimation::claim_anim, false, Ogre::Vector3::ZERO, true);
+        myTile->claimForSeat(getSeat(), mClaimRate);
+        receiveExp(1.5 * (mClaimRate / (0.35 + 0.05 * getLevel())));
+        return true;
+    }
+
+    return false;
 }

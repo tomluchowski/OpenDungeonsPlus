@@ -591,6 +591,9 @@ bool ODClient::processMessage(ServerNotificationType cmd, ODPacket& packetReceiv
             OD_LOG_INF("Client (" + getPlayer()->getNick() + ") received turnStarted="
                 + boost::lexical_cast<std::string>(turnNum));
 
+            // The first turn is not always 0: a saved game goes on from the turn it was
+            // saved at. Until it arrives, the map is at turn -1.
+            bool isFirstTurn = (gameMap->getTurnNumber() == -1);
             gameMap->clientUpKeep(turnNum);
             // TODO maybe we should call clientUpKeep also for draggableTileContainer
             
@@ -602,7 +605,7 @@ bool ODClient::processMessage(ServerNotificationType cmd, ODPacket& packetReceiv
 
             // For the first turn, we stop processing events because we want the gamemap to
             // be initialized
-            if(turnNum == 0)
+            if(isFirstTurn)
                 return false;
 
             break;
@@ -624,6 +627,14 @@ bool ODClient::processMessage(ServerNotificationType cmd, ODPacket& packetReceiv
             if(tempAnimatedObject == nullptr)
             {
                 OD_LOG_ERR("objName=" + objName);
+                break;
+            }
+
+            // The creature the local player possesses is walked by this client, ahead of the
+            // server: following the server would pull it back to where the server has it
+            if((frameListener->getModeManager()->getCurrentModeType() == ModeManager::GAME) &&
+               (static_cast<GameMode*>(frameListener->getModeManager()->getCurrentMode())->getPossessedCreatureName() == objName))
+            {
                 break;
             }
 
@@ -691,8 +702,13 @@ bool ODClient::processMessage(ServerNotificationType cmd, ODPacket& packetReceiv
             
             OD_ASSERT_TRUE(packetReceived >> objName >> dest);
             MovableGameEntity *obj = gameMap->getAnimatedObject(objName);
+            if (obj == nullptr)
+            {
+                OD_LOG_ERR("Server told us to teleport unknown entity name=" + objName);
+                break;
+            }
             obj->setPosition(dest);
-            
+
             break;
         }
         case ServerNotificationType::entitySlapped:
@@ -735,6 +751,44 @@ bool ODClient::processMessage(ServerNotificationType cmd, ODPacket& packetReceiv
             OD_ASSERT_TRUE(packetReceived >> goalsString);
 
             refreshMainUI(goalsString);
+            break;
+        }
+
+        case ServerNotificationType::possessionStarted:
+        {
+            std::string creatureName;
+            OD_ASSERT_TRUE(packetReceived >> creatureName);
+            if(frameListener->getModeManager()->getCurrentModeType() == ModeManager::GAME)
+                static_cast<GameMode*>(frameListener->getModeManager()->getCurrentMode())->startPossession(creatureName);
+            break;
+        }
+
+        case ServerNotificationType::possessionEnded:
+        {
+            std::string creatureName;
+            std::string reason;
+            OD_ASSERT_TRUE(packetReceived >> creatureName >> reason);
+            if(frameListener->getModeManager()->getCurrentModeType() != ModeManager::GAME)
+                break;
+
+            // The player may have left this creature and taken another one since
+            GameMode* gameMode = static_cast<GameMode*>(frameListener->getModeManager()->getCurrentMode());
+            if(gameMode->getPossessedCreatureName() == creatureName)
+                gameMode->stopPossession(reason);
+            break;
+        }
+
+        case ServerNotificationType::possessionCorrection:
+        {
+            std::string creatureName;
+            Ogre::Vector2 position;
+            OD_ASSERT_TRUE(packetReceived >> creatureName >> position);
+            if(frameListener->getModeManager()->getCurrentModeType() != ModeManager::GAME)
+                break;
+
+            GameMode* gameMode = static_cast<GameMode*>(frameListener->getModeManager()->getCurrentMode());
+            if(gameMode->getPossessedCreatureName() == creatureName)
+                gameMode->correctPossessionPosition(position);
             break;
         }
 

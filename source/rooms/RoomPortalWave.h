@@ -93,6 +93,9 @@ public:
     void absorbRoom(Room *r) override;
     bool removeCoveredTile(Tile* t) override;
 
+    //! Stops listening to the targeted dungeon, which would otherwise notify a deleted portal
+    void removeFromGameMap(GameMap* gameMap = nullptr) override;
+
     //! Room portal is claimable by enemy seats
     virtual bool isClaimable(Seat* seat) const override;
     virtual void claimForSeat(Seat* seat, Tile* tile, double danceRate) override;
@@ -195,10 +198,9 @@ private:
     //! \brief Updates the portal mesh position.
     void updatePortalPosition();
 
-    //! \brief Finds the best diggable path between tileStart and tileDest.
-    //! Note that a path is returned even if tileDest is not reachable. It should go around
-    //! the undiggable tiles
-    //! Returns true if a path was found to the dungeon and false otherwise
+    //! \brief Finds the shortest path between tileStart and tileDest through tiles the
+    //! creature can walk on or dig, and fills tiles with the ones that have to be dug.
+    //! Returns false, with tiles left empty, if there is no such path.
     bool findBestDiggablePath(Tile* tileStart, Tile* tileDest, Creature* creature, std::vector<Tile*>& tiles);
 
     //! \brief Spawns a wave

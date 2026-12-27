@@ -71,6 +71,17 @@ static const int32_t MASTER_SERVER_STATUS_FINISHED = 2;
 
 namespace
 {
+    //! \brief Brings a directory to a form two of them can be compared with. The paths
+    //! handed around here mix absolute and relative ones, and the game data folders carry
+    //! a trailing separator while the ones taken from a level file do not.
+    boost::filesystem::path normalizeDirectory(const boost::filesystem::path& directory)
+    {
+        boost::filesystem::path normalized =
+            boost::filesystem::absolute(directory).lexically_normal();
+        normalized.remove_trailing_separator();
+        return normalized;
+    }
+
     //! \brief Gives a creature the level the editor asked for. Levelling raises the maximum
     //! HP without healing, which is what we want in game but not here: a creature placed in
     //! a level is expected to start it in full health.
@@ -551,14 +562,16 @@ void ODServer::serverThread()
                 }
 
                 // Every client is connected and ready, we can launch the game
-                // Send turn 0 to init the map
+                // Send the first turn to init the map. A new level starts at turn 0, a saved
+                // game goes on from the turn it was saved at.
+                int64_t firstTurn = gameMap->getSavedTurnNumber();
                 ServerNotification* serverNotification = new ServerNotification(
                     ServerNotificationType::turnStarted, nullptr);
-                serverNotification->mPacket << static_cast<int64_t>(0);
+                serverNotification->mPacket << firstTurn;
                 queueServerNotification(serverNotification);
 
-                OD_LOG_INF("Server ready, starting game");
-                gameMap->setTurnNumber(0);
+                OD_LOG_INF("Server ready, starting game at turn " + Helper::toString(firstTurn));
+                gameMap->setTurnNumber(firstTurn);
                 gameMap->setGamePaused(false);
 
                 // In editor mode, we give vision on all the gamemap tiles
@@ -1594,6 +1607,74 @@ bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
             break;
         }
 
+        case ClientNotificationType::askPossessionMove:
+        {
+            // The way the client walked the creature since it last sent it, point by point
+            uint32_t nbPoints;
+            OD_ASSERT_TRUE(packetReceived >> nbPoints);
+            std::vector<Ogre::Vector2> points;
+            while(nbPoints > 0)
+            {
+                --nbPoints;
+                Ogre::Vector2 point;
+                if(!(packetReceived >> point))
+                    break;
+
+                points.push_back(point);
+            }
+
+            Player* player = clientSocket->getPlayer();
+            Creature* creature = player->getPossessedCreature();
+            // The possession may have ended while the message was on its way
+            if(creature == nullptr)
+                break;
+
+            bool isWalkable = true;
+            for(const Ogre::Vector2& point : points)
+            {
+                if(creature->possessedMoveTo(point))
+                    continue;
+
+                isWalkable = false;
+                break;
+            }
+
+            if(isWalkable)
+                break;
+
+            // The client walked the creature where it cannot go: it is put back where it was
+            // last allowed to be
+            ServerNotification notif(ServerNotificationType::possessionCorrection, player);
+            notif.mPacket << creature->getName() << creature->getPossessedWalkEnd();
+            sendAsyncMsg(notif);
+            break;
+        }
+
+        case ClientNotificationType::askPossessionAction:
+        {
+            float yaw;
+            bool reinforce;
+            OD_ASSERT_TRUE(packetReceived >> yaw >> reinforce);
+            Player* player = clientSocket->getPlayer();
+            Creature* creature = player->getPossessedCreature();
+            if(creature == nullptr)
+                break;
+
+            creature->possessedAct(yaw, reinforce);
+            break;
+        }
+
+        case ClientNotificationType::askPossessionExit:
+        {
+            Player* player = clientSocket->getPlayer();
+            Creature* creature = player->getPossessedCreature();
+            if(creature == nullptr)
+                break;
+
+            creature->stopPossession("you left it");
+            break;
+        }
+
         case ClientNotificationType::askSellTrapTiles:
         {
             Player* player = clientSocket->getPlayer();
@@ -1704,22 +1785,30 @@ bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
             {
                 if(receivedFilePath=="" && receivedFileLevel=="")
                 {
-                    // In editor mode, we save in the original folder
-                    levelSave = levelPath;
+                    // Editing a level saves the player's own copy of it. The file it was
+                    // loaded from is one of the shipped levels unless it already sits in
+                    // the user levels folder, and those have to stay as they were shipped
+                    // so that the original map can still be played.
+                    ResourceManager& resMgr = ResourceManager::getSingleton();
+                    const boost::filesystem::path levelDir = normalizeDirectory(levelPath.parent_path());
 
-                    // // If the level was not a custom one, we save it as a custom one now.
-                    // // Note: We don't compare for official levels path, as they may be relative and unreliable.
-                    // std::string levelStr = levelSave.string();
-                    // ResourceManager& resMgr = ResourceManager::getSingleton();
-                    // bool skirmishLevelType = (levelStr.find("skirmish") != std::string::npos);
-                    // if (skirmishLevelType) {
-                    //     if (levelStr.find(resMgr.getUserLevelPathSkirmish()) == std::string::npos) {
-                    //         levelSave = boost::filesystem::path(resMgr.getUserLevelPathSkirmish() + fileLevel);
-                    //     }
-                    // }
-                    // else if (levelStr.find(resMgr.getUserLevelPathMultiplayer()) == std::string::npos) {
-                    //     levelSave = boost::filesystem::path(resMgr.getUserLevelPathMultiplayer() + fileLevel);
-                    // }
+                    // The two kinds of level live in folders named after them, in both the
+                    // shipped and the user tree.
+                    const bool isMultiplayer = (levelDir.filename() == "multiplayer");
+                    const boost::filesystem::path userLevelDir = normalizeDirectory(isMultiplayer
+                        ? resMgr.getUserLevelPathMultiplayer()
+                        : resMgr.getUserLevelPathSkirmish());
+
+                    if(levelDir == userLevelDir)
+                    {
+                        // Already the player's own level, write it back where it was.
+                        levelSave = levelPath;
+                    }
+                    else
+                    {
+                        levelSave = userLevelDir / fileLevel;
+                        OD_LOG_INF("Saving the edited level as a custom one: " + levelSave.string());
+                    }
                 }
                 else
                 {

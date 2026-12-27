@@ -60,6 +60,8 @@ enum class SkillType
     spellCreatureWeak,
     spellSummonWorker,
     spellEyeEvil,
+    spellBreakWall,
+    spellPossessCreature,
 
     // This should be the last
     countSkill
