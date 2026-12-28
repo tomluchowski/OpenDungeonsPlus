@@ -83,6 +83,14 @@ namespace
         creature.setHP(creature.getMaxHp());
     }
 
+    //! \brief Fills the content of a refreshPlayerSeat notification for the given player.
+    void exportSeatRefresh(ODPacket& packet, GameMap& gameMap, Player& player)
+    {
+        std::string goals = gameMap.getGoalsStringForPlayer(&player);
+        player.getSeat()->exportToPacketForUpdate(packet);
+        packet << goals;
+    }
+
     //! \brief Finds the wave portal the editor is talking about. The editor names it by one of
     //! its tiles: a client has no rooms of its own, only the tiles it was told about.
     RoomPortalWave* getWavePortalOnTile(Tile* tile)
@@ -399,10 +407,7 @@ void ODServer::startNewTurn(double timeSinceLastTurn)
         // so that they can see how far from the goals the other players are
         ServerNotification *serverNotification = new ServerNotification(
             ServerNotificationType::refreshPlayerSeat, player);
-        std::string goals = gameMap->getGoalsStringForPlayer(player);
-        Seat* seat = player->getSeat();
-        seat->exportToPacketForUpdate(serverNotification->mPacket);
-        serverNotification->mPacket << goals;
+        exportSeatRefresh(serverNotification->mPacket, *gameMap, *player);
         ODServer::getSingleton().queueServerNotification(serverNotification);
 
         // Here, the creature list is pulled. It could be possible that the creature dies before the stat window is
@@ -1591,6 +1596,12 @@ bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
 
             uint32_t newCooldown = SpellManager::getSpellCooldown(spellType);
             player->setSpellCooldownTurns(spellType, newCooldown);
+
+            // The seat is only refreshed at the beginning of a turn. We do not wait for it, so
+            // that the player sees the mana go as soon as it is spent
+            ServerNotification notif(ServerNotificationType::refreshPlayerSeat, player);
+            exportSeatRefresh(notif.mPacket, *gameMap, *player);
+            sendAsyncMsg(notif);
             break;
         }
 
