@@ -364,6 +364,7 @@ void ODFrameListener::updateAnimations(Ogre::Real timeSinceLastFrame)
     mGameMap->processDeletionQueues();
 
     mGameMap->updateAnimations(timeSinceLastFrame);
+    mRenderManager->updateWaterRipples(*mGameMap, timeSinceLastFrame);
 }
 
 bool ODFrameListener::frameRenderingQueued(const Ogre::FrameEvent& evt)

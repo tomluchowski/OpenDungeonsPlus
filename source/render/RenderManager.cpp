@@ -45,6 +45,8 @@
 #include "utils/ResourceManager.h"
 
 
+#include <OgreBillboard.h>
+#include <OgreBillboardSet.h>
 #include <OgreBone.h>
 #include <OgreCamera.h>
 #include <OgreCompositorManager.h>
@@ -93,6 +95,17 @@ const Ogre::Real RenderManager::DRAGGABLE_NODE_HEIGHT = 3.0f;
 
 const int PERLIN_NOISE_TEXTURE_SIZE =  4096;
 
+//! \brief How many rings can spread on the water at once
+const unsigned int NB_WATER_RIPPLES = 64;
+//! \brief Width of the lit water around a ring when it appears and when it vanishes, and how fast it widens
+const Ogre::Real WATER_RIPPLE_START_WIDTH = 1.8f;
+const Ogre::Real WATER_RIPPLE_END_WIDTH = 2.6f;
+const Ogre::Real WATER_RIPPLE_SPEED = 0.42f;
+//! \brief Seconds between two rounds of new rings
+const Ogre::Real WATER_RIPPLE_PERIOD = 0.12f;
+//! \brief Height of the rings: just over the surface in the Water_gd meshes
+const Ogre::Real WATER_RIPPLE_Z = -0.18f;
+
 
 RenderManager::RenderManager(Ogre::OverlaySystem* overlaySystem) :
     mHandLight(nullptr),
@@ -110,7 +123,10 @@ RenderManager::RenderManager(Ogre::OverlaySystem* overlaySystem) :
     mFactorWidth(0.0f),
     mFactorHeight(0.0f),
     mCreatureTextOverlayDisplayed(false),
-    mHandKeeperHandVisibility(0)
+    mHandKeeperHandVisibility(0),
+    mWaterRipples(nullptr),
+    mWaterRippleStep(0),
+    mTimeToNextWaterRipples(0.0f)
 {
   
   
@@ -247,6 +263,21 @@ void RenderManager::initGameRenderer(GameMap* gameMap)
         
         mHandLightNode->attachObject(mHandLight);
     }
+    // The rings that creatures make on the water
+    if(mWaterRipples == nullptr)
+    {
+        mWaterRipples = mSceneManager->createBillboardSet("WaterRipples", NB_WATER_RIPPLES);
+        mWaterRipples->setAutoextend(false);
+        mWaterRipples->setMaterialName("WaterRipple");
+        mWaterRipples->setBillboardType(Ogre::BBT_PERPENDICULAR_COMMON);
+        mWaterRipples->setCommonDirection(Ogre::Vector3::UNIT_Z);
+        mWaterRipples->setCommonUpVector(Ogre::Vector3::UNIT_Y);
+        mWaterRipples->setCastShadows(false);
+        // After the water, which is transparent too
+        mWaterRipples->setRenderQueueGroup(Ogre::RENDER_QUEUE_6);
+        mSceneManager->getRootSceneNode()->attachObject(mWaterRipples);
+    }
+
     // dirty hack to make the hovering gold tile be height agnostic, please look Gold.material file
     Ogre::MaterialPtr liftedGold = Ogre::MaterialManager::getSingleton().getByName("Gold")->clone("LiftedGold");
     liftedGold->getTechnique(0)->getPass(liftedGold->getTechnique(0)->getNumPasses() - 1)->getVertexProgramParameters()->setNamedConstant("height",DRAGGABLE_NODE_HEIGHT);
@@ -485,6 +516,8 @@ void RenderManager::stopGameRenderer(GameMap*)
         mSceneManager->destroyLight(mHandLight);
         mHandLight = nullptr;
     }
+    if(mWaterRipples != nullptr)
+        mWaterRipples->clear();
     removeIfExists<Ogre::MaterialManager>("LiftedGold", "Graphics");
     removeIfExists<Ogre::TextureManager>("smokeTexture", Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
     if(ODFrameListener::getSingleton().getCameraManager()->hasCamera("RenderToTexture"))
@@ -755,6 +788,71 @@ void RenderManager::updateRenderAnimations(Ogre::Real timeSinceLastFrame)
             Ogre::Entity* ent = mSceneManager->getEntity("keeperHandEnt");
             mHandAnimationState = setEntityAnimation(ent, "Idle", true);
         }
+    }
+}
+
+void RenderManager::updateWaterRipples(GameMap& gameMap, Ogre::Real timeSinceLastFrame)
+{
+    if(mWaterRipples == nullptr)
+        return;
+
+    // The rings widen and fade until they are gone. Backwards, because some are removed.
+    for(int i = mWaterRipples->getNumBillboards() - 1; i >= 0; --i)
+    {
+        Ogre::Billboard* ripple = mWaterRipples->getBillboard(i);
+        Ogre::Real width = ripple->getOwnWidth() + WATER_RIPPLE_SPEED * timeSinceLastFrame;
+        if(width >= WATER_RIPPLE_END_WIDTH)
+        {
+            mWaterRipples->removeBillboard(i);
+            continue;
+        }
+        // The shader takes the age from the alpha: 0 for a new ring, 1 for one that vanishes
+        Ogre::Real age = (width - WATER_RIPPLE_START_WIDTH) / (WATER_RIPPLE_END_WIDTH - WATER_RIPPLE_START_WIDTH);
+        ripple->setDimensions(width, width);
+        ripple->setColour(Ogre::ColourValue(1.0f, 1.0f, 1.0f, age));
+    }
+
+    mTimeToNextWaterRipples -= timeSinceLastFrame;
+    if((mTimeToNextWaterRipples <= 0.0f) && !gameMap.getGamePaused())
+    {
+        mTimeToNextWaterRipples = WATER_RIPPLE_PERIOD;
+        addWaterRipples(gameMap);
+    }
+
+    mWaterRipples->_updateBounds();
+}
+
+void RenderManager::addWaterRipples(GameMap& gameMap)
+{
+    const Ogre::Camera* camera = mViewport->getCamera();
+    // Creatures take turns, so that those walking together do not make their rings in step
+    ++mWaterRippleStep;
+    uint32_t turn = mWaterRippleStep;
+    for(Creature* creature : gameMap.getCreatures())
+    {
+        ++turn;
+        // Those standing still only stir the water now and then
+        if((turn % (creature->isMoving() ? 3 : 14)) != 0)
+            continue;
+
+        if(!creature->getIsOnMap())
+            continue;
+
+        const Tile* tile = creature->getPositionTile();
+        if((tile == nullptr) || (tile->getTileVisual() != TileVisual::waterGround) || tile->getHasBridge())
+            continue;
+
+        Ogre::Vector3 position(creature->getPosition().x, creature->getPosition().y, WATER_RIPPLE_Z);
+        if(!camera->isVisible(Ogre::Sphere(position, WATER_RIPPLE_END_WIDTH)))
+            continue;
+
+        // There is none left when the most rings are already there
+        Ogre::Billboard* ripple = mWaterRipples->createBillboard(position,
+            Ogre::ColourValue(1.0f, 1.0f, 1.0f, 0.0f));
+        if(ripple == nullptr)
+            return;
+
+        ripple->setDimensions(WATER_RIPPLE_START_WIDTH, WATER_RIPPLE_START_WIDTH);
     }
 }
 
