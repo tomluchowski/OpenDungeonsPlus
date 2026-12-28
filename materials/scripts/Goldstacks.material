@@ -1,5 +1,27 @@
 // Goldstacks genrated by blender2ogre 0.6.0
 import RTSS/NormalMapping_MultiPass from "RTShaderSystem.material"
+
+vertex_program GoldGlintVertexShader glsl
+{
+    source GoldGlint.vert
+    default_params
+    {
+        param_named_auto worldViewProjMatrix worldviewproj_matrix
+        param_named_auto worldMatrix world_matrix
+    }
+}
+
+fragment_program GoldGlintFragmentShader glsl
+{
+    source GoldGlint.frag
+    default_params
+    {
+        param_named_auto time time
+        param_named decalmap int 0
+        param_named glintmap int 1
+    }
+}
+
 material Goldstacks : RTSS/NormalMapping_MultiPass
 {
     receive_shadows on
@@ -28,6 +50,30 @@ material Goldstacks : RTSS/NormalMapping_MultiPass
                 tex_address_mode wrap
                 scale 1.0 1.0
                 colour_op modulate
+            }
+        }
+
+        // The shine of the gold
+        pass glint
+        {
+            scene_blend add
+            depth_write off
+            depth_bias 1 1
+
+            vertex_program_ref GoldGlintVertexShader
+            {
+            }
+            fragment_program_ref GoldGlintFragmentShader
+            {
+            }
+
+            texture_unit
+            {
+                texture GoldStacks.png
+            }
+            texture_unit
+            {
+                texture Glints.png
             }
         }
     }

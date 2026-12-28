@@ -1,73 +1,48 @@
 #version 330 core
 #extension GL_ARB_explicit_uniform_location : enable
- 
-// The MIT License
-// Copyright © 2017 Inigo Quilez
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+// Lava: plates of dark crust carried along by slow currents, with the glow of the melt in the
+// cracks between them. Everything irregular comes from textures (see
+// scripts/textures/generate_effects.py), so that it stays cheap on weak graphics cards.
 
-// One way to avoid texture tile repetition one using one small
-// texture to cover a huge area. Basically, it creates 8 different
-// offsets for the texture and picks two to interpolate between.
-//
-// Unlike previous methods that tile space (https://www.shadertoy.com/view/lt2GDd
-// or https://www.shadertoy.com/view/4tsGzf), this one uses a random
-// low frequency texture (cache friendly) to pick the actual
-// texture's offset.
-//
-// Also, this one mipmaps to something (ugly, but that's better than
-// not having mipmaps at all like in previous methods)
-//
-// More info here: http://www.iquilezles.org/www/articles/texturerepetition/texturerepetition.htm
-
-uniform sampler2D iChannel0;
-uniform sampler2D iChannel1;
-in vec2 out_UV0;
-in vec3 FragPos;
+// Red: glow of the cracks. Green: shade of the rock. Blue: how open the cracks are around there.
+uniform sampler2D crustMap;
+// Red and green: speed of the current. Blue: gas bubbles. Alpha: when each one bursts.
+uniform sampler2D flowMap;
 uniform float time2;
+in vec3 FragPos;
 out vec4 color;
 
-
-
-float sum( vec3 v ) { return v.x+v.y+v.z; }
-
-vec3 textureNoTile( in vec2 x, float v )
+void main()
 {
-    float k = texture( iChannel1, 0.005*x ).x; // cheap (cache friendly) lookup
-    
-    vec2 duvdx = dFdx( x );
-    vec2 duvdy = dFdy( x );
-    
-    float l = k*8.0;
-    float f = fract(l);
-    
-#if 1
-    float ia = floor(l); // my method
-    float ib = ia + 1.0;
-#else
-    float ia = floor(l+0.5); // suslik's method (see comments)
-    float ib = floor(l);
-    f = min(f, 1.0-f)*2.0;
-#endif    
-    
-    vec2 offa = sin(vec2(3.0,7.0)*ia); // can replace with any other hash
-    vec2 offb = sin(vec2(3.0,7.0)*ib); // can replace with any other hash
+    vec2 p = FragPos.xy;
+    vec2 current = texture(flowMap, 0.045 * p).rg - 0.5;
+    // Bending the pattern by the current as well keeps the eye from finding where it repeats
+    vec2 uv = 0.19 * p + 0.35 * current.yx;
+    // Some stretches run hot, others are nearly crusted over
+    float river = clamp(0.5 + 1.5 * (current.x - current.y), 0.0, 1.0);
 
-    vec3 cola = textureGrad( iChannel0, x + v*offa, duvdx, duvdy ).xyz;
-    vec3 colb = textureGrad( iChannel0, x + v*offb, duvdx, duvdy ).xyz;
-    
-    return mix( cola, colb, smoothstep(0.2,0.8,f-0.1*sum(cola-colb)) );
+    // The crust moves with the current for a while, then starts again from its place. Two copies
+    // take turns, each one hidden while it goes back, so the plates never get pulled out of shape.
+    float cycle = 0.055 * time2 + 0.6 * current.x;
+    float phaseA = fract(cycle);
+    float phaseB = fract(cycle + 0.5);
+    vec3 crustA = texture(crustMap, uv - 0.80 * current * (phaseA - 0.5)).rgb;
+    vec3 crustB = texture(crustMap, uv - 0.80 * current * (phaseB - 0.5) + vec2(0.37, 0.61)).rgb;
+    float turn = smoothstep(0.25, 0.75, abs(2.0 * phaseA - 1.0));
+    vec3 crust = mix(crustA, crustB, turn);
+
+    // Gas comes up through the melt: a spot that slowly heats up, and flares when it bursts
+    vec2 gas = texture(flowMap, 0.13 * p + 0.05 * crust.gb).ba;
+    float phase = fract(0.13 * time2 + gas.y);
+    float flare = gas.x * (0.3 + crust.g) * (0.35 * phase * phase + 0.9 * max(1.0 - 9.0 * abs(phase - 0.93), 0.0));
+
+    // The heat breathes, never everywhere at once
+    float breath = 0.85 + 0.15 * sin(0.8 * time2 + 9.0 * current.y + 7.0 * current.x);
+    float heat = (crust.r * (0.65 + 0.55 * river) + 0.55 * river * crust.b * crust.b) * breath + flare;
+
+    // Rock, then dark red, orange and yellow as it gets hotter
+    vec3 rock = vec3(0.085, 0.060, 0.055) * (0.25 + 1.3 * crust.g);
+    vec3 melt = vec3(1.35 * heat, 0.62 * heat * heat, 0.16 * heat * heat * heat * heat);
+    color = vec4(rock + melt * (0.75 + 0.4 * crust.g), 1.0);
 }
-
-void main(  )
-{
-	vec2 uv = FragPos.xy/2.0 ;
-	
-	float f = smoothstep( -1.0, 1.0, sin(time2/50.0)    );
-
-        
-	vec3 col = textureNoTile( (uv), f );
-	
-	color = vec4( col, 1.0 );
-} 
- 

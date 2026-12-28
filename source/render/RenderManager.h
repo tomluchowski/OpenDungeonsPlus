@@ -46,6 +46,7 @@ class Weapon;
 namespace Ogre
 {
 class AnimationState;
+class BillboardSet;
 class OverlaySystem;
 class SceneManager;
 class SceneNode;
@@ -72,6 +73,9 @@ public:
 
     //! \brief Loop through the render requests in the queue and process them
     void updateRenderAnimations(Ogre::Real timeSinceLastFrame);
+
+    //! \brief Spreads the rings that creatures make on the water
+    void updateWaterRipples(GameMap& gameMap, Ogre::Real timeSinceLastFrame);
 
     void setPosition(Ogre::Camera* obj, const Ogre::Vector3& vec);
     
@@ -254,6 +258,9 @@ private:
     //! \returns The new material name according to the current opacity.
     std::string setMaterialOpacity(const std::string& materialName, float opacity);
 
+    //! \brief Starts new rings around the visible creatures that are in the water
+    void addWaterRipples(GameMap& gameMap);
+
     //! \brief Disables all animations of the given entity and starts the given one
     Ogre::AnimationState* setEntityAnimation(Ogre::Entity* ent, const std::string& animation, bool loop);
 
@@ -298,6 +305,11 @@ private:
 
     //! Bit array to allow to display tile hand (= 0) or not (!= 0)
     uint32_t mHandKeeperHandVisibility;
+
+    //! \brief The rings on the water. How wide one is tells how old it is.
+    Ogre::BillboardSet* mWaterRipples;
+    uint32_t mWaterRippleStep;
+    Ogre::Real mTimeToNextWaterRipples;
 };
 
 #endif // RENDERMANAGER_H
