@@ -23,6 +23,7 @@
 #include "entities/GameEntityType.h"
 #include "entities/MapLight.h"
 #include "entities/Tile.h"
+#include "entities/TreasuryObject.h"
 #include "entities/Weapon.h"
 #include "game/Player.h"
 #include "game/CreaturePanelData.h"
@@ -591,8 +592,25 @@ void ODServer::serverThread()
                     if(seat->getPlayer() == nullptr)
                         continue;
 
-                    if(seat->getGold() > 0)
-                        gameMap->addGoldToSeat(seat->getGold(), seat->getId());
+                    if(seat->getGold() <= 0)
+                        continue;
+
+                    int goldLeft = gameMap->addGoldToSeat(seat->getGold(), seat->getId());
+                    if(goldLeft <= 0)
+                        continue;
+
+                    // Many levels start without a treasury. What could not be stored waits next to
+                    // the dungeon temple until the workers have somewhere to bring it
+                    std::vector<Room*> temples = gameMap->getRoomsByTypeAndSeat(RoomType::dungeonTemple, seat);
+                    if(temples.empty() || (temples[0]->numCoveredTiles() == 0))
+                        continue;
+
+                    Tile* tile = temples[0]->getCoveredTile(0);
+                    TreasuryObject* obj = new TreasuryObject(gameMap, goldLeft);
+                    obj->addToGameMap();
+                    obj->createMesh();
+                    obj->setPosition(Ogre::Vector3(static_cast<Ogre::Real>(tile->getX()),
+                        static_cast<Ogre::Real>(tile->getY()), 0.0f));
                 }
             }
             else
