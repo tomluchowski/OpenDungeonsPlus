@@ -14,9 +14,9 @@ start, the shape of their bases, how the gold lies, who guards it.
 
 The same options and seed always give the same map. Only the Python 3 standard
 library is needed. Every map is checked before it is written: keepers can reach
-each other and every portal by digging, but nothing can walk into a start before
-someone digs; nothing stands in rock, water or lava, and each keeper has a
-comparable amount of gold nearby.
+each other and every portal by digging, but nothing can walk into a start or to
+a keeper's portal before someone digs; nothing stands in rock, water or lava,
+and each keeper has a comparable amount of gold nearby.
 """
 import argparse
 import heapq
@@ -744,8 +744,8 @@ def build_bases(c, bases, style, linked):
     return portals, starts
 
 
-def seal_starts(c, starts, style):
-    """Open up the starts and close everything around them with earth."""
+def seal_starts(c, starts, style=None):
+    """Open up the starts (or portals) and close everything around them with earth."""
     for room in starts:
         for x, y in room:
             c.put(x, y, DIRT, True)
@@ -980,6 +980,8 @@ class Level:
         balance_gold(c, self.temples)
         connect(c, self.temples[0], rooms + lairs)
         seal_starts(c, self.starts, self.base_style)
+        if not self.portals_linked:
+            seal_starts(c, [set(square(*p, 1)) for p in self.portals])
         connect(c, self.temples[0], rooms + lairs)
         self.creatures = self.place_guards()
         self.name = options.name or self.make_name()
@@ -1041,6 +1043,9 @@ class Level:
         for temple in self.temples:
             if walk_from(c, temple) & (intruders | set(self.temples) - {temple}):
                 raise GenerationError('a start is open to intruders')
+        for portal in self.portals:
+            if walk_from(c, portal) & intruders:
+                raise GenerationError('a portal is open to intruders')
         for x, y in c.cells():
             if any((c.kind[y][x], c.dug[y][x]) != (c.kind[q][p], c.dug[q][p])
                    for p, q in c.orbit(x, y)):

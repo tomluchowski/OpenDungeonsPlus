@@ -8797,13 +8797,13 @@ Adventurer	7
 0	KoboldWild19	Kobold.mesh	67	57	0	Kobold	1	0	max	100	0	0	none	none	nullSkillType	none	0
 0	GoblinWild18	Goblin.mesh	65	55	0	Goblin	2	0	max	100	0	0	none	none	nullSkillType	none	0
 # SeatId	Name	MeshName	PosX	PosY	PosZ	ClassName	Level	CurrentXP	CurrentHP	CurrentWakefulness	CurrentHunger	GoldToDeposit	LeftWeapon	RightWeapon	CarriedSkill	CarriedWeapon	NbCreatureEffects	N*CreatureEffects
-0	GnomeWild17	Gnome.mesh	24	91	0	Gnome	1	0	max	100	0	0	none	none	nullSkillType	none	0
-0	GnomeWild16	Gnome.mesh	23	92	0	Gnome	2	0	max	100	0	0	none	none	nullSkillType	none	0
+0	GnomeWild17	Gnome.mesh	39	89	0	Gnome	1	0	max	100	0	0	none	none	nullSkillType	none	0
+0	GnomeWild16	Gnome.mesh	39	88	0	Gnome	2	0	max	100	0	0	none	none	nullSkillType	none	0
 # SeatId	Name	MeshName	PosX	PosY	PosZ	ClassName	Level	CurrentXP	CurrentHP	CurrentWakefulness	CurrentHunger	GoldToDeposit	LeftWeapon	RightWeapon	CarriedSkill	CarriedWeapon	NbCreatureEffects	N*CreatureEffects
-0	GoblinWild15	Goblin.mesh	22	90	0	Goblin	3	0	max	100	0	0	none	none	nullSkillType	none	0
-0	GoblinWild14	Goblin.mesh	23	91	0	Goblin	3	0	max	100	0	0	none	none	nullSkillType	none	0
+0	GoblinWild15	Goblin.mesh	38	89	0	Goblin	3	0	max	100	0	0	none	none	nullSkillType	none	0
+0	GoblinWild14	Goblin.mesh	40	88	0	Goblin	3	0	max	100	0	0	none	none	nullSkillType	none	0
 # SeatId	Name	MeshName	PosX	PosY	PosZ	ClassName	Level	CurrentXP	CurrentHP	CurrentWakefulness	CurrentHunger	GoldToDeposit	LeftWeapon	RightWeapon	CarriedSkill	CarriedWeapon	NbCreatureEffects	N*CreatureEffects
-0	KoboldWild13	Kobold.mesh	24	92	0	Kobold	4	0	max	100	0	0	none	none	nullSkillType	none	0
+0	KoboldWild13	Kobold.mesh	39	90	0	Kobold	4	0	max	100	0	0	none	none	nullSkillType	none	0
 0	SlimeWild12	Slime.mesh	39	40	0	Slime	4	0	max	100	0	0	none	none	nullSkillType	none	0
 # SeatId	Name	MeshName	PosX	PosY	PosZ	ClassName	Level	CurrentXP	CurrentHP	CurrentWakefulness	CurrentHunger	GoldToDeposit	LeftWeapon	RightWeapon	CarriedSkill	CarriedWeapon	NbCreatureEffects	N*CreatureEffects
 0	LizardManWild11	Lizardman.mesh	40	39	0	LizardMan	4	0	max	100	0	0	none	none	nullSkillType	none	0

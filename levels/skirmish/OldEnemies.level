@@ -7430,13 +7430,13 @@ Adventurer	6
 0	GoblinWild23	Goblin.mesh	97	33	0	Goblin	1	0	max	100	0	0	none	none	nullSkillType	none	0
 0	GnomeWild22	Gnome.mesh	98	33	0	Gnome	1	0	max	100	0	0	none	none	nullSkillType	none	0
 # SeatId	Name	MeshName	PosX	PosY	PosZ	ClassName	Level	CurrentXP	CurrentHP	CurrentWakefulness	CurrentHunger	GoldToDeposit	LeftWeapon	RightWeapon	CarriedSkill	CarriedWeapon	NbCreatureEffects	N*CreatureEffects
-0	GoblinWild21	Goblin.mesh	41	26	0	Goblin	4	0	max	100	0	0	none	none	nullSkillType	none	0
-0	KoboldWild20	Kobold.mesh	40	26	0	Kobold	4	0	max	100	0	0	none	none	nullSkillType	none	0
+0	GoblinWild21	Goblin.mesh	40	39	0	Goblin	4	0	max	100	0	0	none	none	nullSkillType	none	0
+0	KoboldWild20	Kobold.mesh	40	40	0	Kobold	4	0	max	100	0	0	none	none	nullSkillType	none	0
 # SeatId	Name	MeshName	PosX	PosY	PosZ	ClassName	Level	CurrentXP	CurrentHP	CurrentWakefulness	CurrentHunger	GoldToDeposit	LeftWeapon	RightWeapon	CarriedSkill	CarriedWeapon	NbCreatureEffects	N*CreatureEffects
-0	KoboldWild19	Kobold.mesh	40	25	0	Kobold	3	0	max	100	0	0	none	none	nullSkillType	none	0
-0	KoboldWild18	Kobold.mesh	41	25	0	Kobold	5	0	max	100	0	0	none	none	nullSkillType	none	0
+0	KoboldWild19	Kobold.mesh	39	39	0	Kobold	3	0	max	100	0	0	none	none	nullSkillType	none	0
+0	KoboldWild18	Kobold.mesh	39	40	0	Kobold	5	0	max	100	0	0	none	none	nullSkillType	none	0
 # SeatId	Name	MeshName	PosX	PosY	PosZ	ClassName	Level	CurrentXP	CurrentHP	CurrentWakefulness	CurrentHunger	GoldToDeposit	LeftWeapon	RightWeapon	CarriedSkill	CarriedWeapon	NbCreatureEffects	N*CreatureEffects
-0	KoboldWild17	Kobold.mesh	39	26	0	Kobold	5	0	max	100	0	0	none	none	nullSkillType	none	0
+0	KoboldWild17	Kobold.mesh	41	40	0	Kobold	5	0	max	100	0	0	none	none	nullSkillType	none	0
 0	GnomeWild16	Gnome.mesh	111	108	0	Gnome	1	0	max	100	0	0	none	none	nullSkillType	none	0
 # SeatId	Name	MeshName	PosX	PosY	PosZ	ClassName	Level	CurrentXP	CurrentHP	CurrentWakefulness	CurrentHunger	GoldToDeposit	LeftWeapon	RightWeapon	CarriedSkill	CarriedWeapon	NbCreatureEffects	N*CreatureEffects
 0	GnomeWild15	Gnome.mesh	109	109	0	Gnome	2	0	max	100	0	0	none	none	nullSkillType	none	0
