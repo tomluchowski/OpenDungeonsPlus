@@ -38,6 +38,10 @@ public:
     Tile* askSpotForCarriedEntity(GameEntity* carriedEntity) override;
     void notifyCarryingStateChanged(Creature* carrier, GameEntity* carriedEntity) override;
 
+    //! A keeper cannot sell their own dungeon temple
+    virtual bool canSeatSellBuilding(Seat* seat) const override
+    { return false; }
+
     virtual void restoreInitialEntityState() override;
 
     static const RoomType mRoomType;

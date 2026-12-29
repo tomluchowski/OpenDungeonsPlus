@@ -23,6 +23,7 @@
 #include "entities/GameEntityType.h"
 #include "entities/MapLight.h"
 #include "entities/Tile.h"
+#include "entities/TreasuryObject.h"
 #include "entities/Weapon.h"
 #include "game/Player.h"
 #include "game/CreaturePanelData.h"
@@ -81,6 +82,14 @@ namespace
 
         creature.setLevel(level);
         creature.setHP(creature.getMaxHp());
+    }
+
+    //! \brief Fills the content of a refreshPlayerSeat notification for the given player.
+    void exportSeatRefresh(ODPacket& packet, GameMap& gameMap, Player& player)
+    {
+        std::string goals = gameMap.getGoalsStringForPlayer(&player);
+        player.getSeat()->exportToPacketForUpdate(packet);
+        packet << goals;
     }
 
     //! \brief Finds the wave portal the editor is talking about. The editor names it by one of
@@ -399,10 +408,7 @@ void ODServer::startNewTurn(double timeSinceLastTurn)
         // so that they can see how far from the goals the other players are
         ServerNotification *serverNotification = new ServerNotification(
             ServerNotificationType::refreshPlayerSeat, player);
-        std::string goals = gameMap->getGoalsStringForPlayer(player);
-        Seat* seat = player->getSeat();
-        seat->exportToPacketForUpdate(serverNotification->mPacket);
-        serverNotification->mPacket << goals;
+        exportSeatRefresh(serverNotification->mPacket, *gameMap, *player);
         ODServer::getSingleton().queueServerNotification(serverNotification);
 
         // Here, the creature list is pulled. It could be possible that the creature dies before the stat window is
@@ -586,8 +592,25 @@ void ODServer::serverThread()
                     if(seat->getPlayer() == nullptr)
                         continue;
 
-                    if(seat->getGold() > 0)
-                        gameMap->addGoldToSeat(seat->getGold(), seat->getId());
+                    if(seat->getGold() <= 0)
+                        continue;
+
+                    int goldLeft = gameMap->addGoldToSeat(seat->getGold(), seat->getId());
+                    if(goldLeft <= 0)
+                        continue;
+
+                    // Many levels start without a treasury. What could not be stored waits next to
+                    // the dungeon temple until the workers have somewhere to bring it
+                    std::vector<Room*> temples = gameMap->getRoomsByTypeAndSeat(RoomType::dungeonTemple, seat);
+                    if(temples.empty() || (temples[0]->numCoveredTiles() == 0))
+                        continue;
+
+                    Tile* tile = temples[0]->getCoveredTile(0);
+                    TreasuryObject* obj = new TreasuryObject(gameMap, goldLeft);
+                    obj->addToGameMap();
+                    obj->createMesh();
+                    obj->setPosition(Ogre::Vector3(static_cast<Ogre::Real>(tile->getX()),
+                        static_cast<Ogre::Real>(tile->getY()), 0.0f));
                 }
             }
             else
@@ -1591,6 +1614,12 @@ bool ODServer::processClientNotifications(ODSocketClient* clientSocket)
 
             uint32_t newCooldown = SpellManager::getSpellCooldown(spellType);
             player->setSpellCooldownTurns(spellType, newCooldown);
+
+            // The seat is only refreshed at the beginning of a turn. We do not wait for it, so
+            // that the player sees the mana go as soon as it is spent
+            ServerNotification notif(ServerNotificationType::refreshPlayerSeat, player);
+            exportSeatRefresh(notif.mPacket, *gameMap, *player);
+            sendAsyncMsg(notif);
             break;
         }
 

@@ -392,6 +392,19 @@ void Room::checkForRoomAbsorbtion()
 
 void Room::checkForSplit()
 {
+    // These are built around the one object standing in their middle. A piece cut off by an
+    // attack is still a piece of the same one: as a room of its own it would grow a second
+    // temple or portal.
+    switch(getType())
+    {
+        case RoomType::dungeonTemple:
+        case RoomType::portal:
+        case RoomType::portalWave:
+            return;
+        default:
+            break;
+    }
+
     if(mCoveredTiles.size() < 2)
         return;
 
