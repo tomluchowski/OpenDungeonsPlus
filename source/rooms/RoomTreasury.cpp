@@ -36,6 +36,9 @@
 #include "utils/LogManager.h"
 #include "utils/Random.h"
 
+#include <algorithm>
+#include <cstdlib>
+#include <functional>
 #include <string>
 
 const std::string RoomTreasuryName = "Treasury";
@@ -92,19 +95,41 @@ class RoomTreasuryFactory : public RoomFactory
         std::vector<Tile*> buildableTiles = gameMap->getBuildableTilesForPlayerInArea(inputManager.mXPos,
             inputManager.mYPos, inputManager.mLStartDragX, inputManager.mLStartDragY, player);
 
-        inputCommand.selectTiles(buildableTiles);
-
         if(buildableTiles.empty())
         {
+            inputCommand.selectTiles(buildableTiles);
             std::string txt = formatBuildRoom(RoomTreasury::mRoomType, 0);
             inputCommand.displayText(Ogre::ColourValue::White, txt);
             return;
         }
 
-        int32_t priceTotal = static_cast<int32_t>(buildableTiles.size()) * pricePerTarget;
         // First treasury tile is free
-        if(nbTreasuries <= 0)
-            priceTotal -= pricePerTarget;
+        uint32_t nbFreeTiles = (nbTreasuries <= 0) ? 1 : 0;
+        uint32_t nbTiles = buildableTiles.size();
+        int32_t priceTotal = static_cast<int32_t>(nbTiles - nbFreeTiles) * pricePerTarget;
+
+        // Without a treasury there is nowhere to put gold, so a player often cannot pay for the
+        // whole area. We build what they can afford, from where they started to drag
+        uint32_t nbAffordableTiles = nbFreeTiles;
+        if(pricePerTarget > 0)
+            nbAffordableTiles += static_cast<uint32_t>(std::max(playerGold, 0) / pricePerTarget);
+
+        if((playerGold < priceTotal) && (nbAffordableTiles > 0))
+        {
+            int startX = inputManager.mLStartDragX;
+            int startY = inputManager.mLStartDragY;
+            std::function<bool(Tile*, Tile*)> isCloserToStart = [startX, startY](Tile* tile1, Tile* tile2)
+            {
+                return std::abs(tile1->getX() - startX) + std::abs(tile1->getY() - startY)
+                    < std::abs(tile2->getX() - startX) + std::abs(tile2->getY() - startY);
+            };
+            std::stable_sort(buildableTiles.begin(), buildableTiles.end(), isCloserToStart);
+            nbTiles = nbAffordableTiles;
+            buildableTiles.resize(nbTiles);
+            priceTotal = static_cast<int32_t>(nbTiles - nbFreeTiles) * pricePerTarget;
+        }
+
+        inputCommand.selectTiles(buildableTiles);
 
         if(playerGold < priceTotal)
         {
@@ -120,7 +145,6 @@ class RoomTreasuryFactory : public RoomFactory
             return;
 
         ClientNotification *clientNotification = RoomManager::createRoomClientNotification(RoomTreasury::mRoomType);
-        uint32_t nbTiles = buildableTiles.size();
         clientNotification->mPacket << nbTiles;
         
         for(Tile* tile : buildableTiles)
@@ -135,14 +159,15 @@ class RoomTreasuryFactory : public RoomFactory
         if(!getRoomTilesDefault(tiles, gameMap, player, packet))
             return false;
 
+        int32_t price = getRoomCostForPlayer(gameMap, player, tiles);
+        if(!gameMap->withdrawFromTreasuries(price, player->getSeat()))
+            return false;
+
+        // Only once it is paid for: a refused order must not leave tiles that look like a treasury
         for(Tile* tile: tiles)
         {
             tile->setTileVisualIfArgNotNull(getVisualType());
         }
-        
-        int32_t price = getRoomCostForPlayer(gameMap, player, tiles);
-        if(!gameMap->withdrawFromTreasuries(price, player->getSeat()))
-            return false;
 
         RoomTreasury* room = new RoomTreasury(gameMap);
         room->setupRoom(gameMap->nextUniqueNameRoom(room->getType()), player->getSeat(), tiles);
