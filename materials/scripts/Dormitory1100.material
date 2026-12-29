@@ -60,7 +60,7 @@ material Dormitory1100 //: RTSS/NormalMapping_MultiPass
         
             texture_unit normalmap
             {
-                texture DormitoryNormal.png
+                texture Dormitory1111Normal.png
             }  
             texture_unit shadowmap
             {
